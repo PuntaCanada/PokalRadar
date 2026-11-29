@@ -1,0 +1,14 @@
+{
+  "slug": "pokalradar",
+  "name": "PokalRadar",
+  "headline": "Der Pokal in Zahlen.\nGeschichte entdecken.",
+  "subtitle": "DFB-Pokal · Vereine · Statistiken",
+  "bg": "#202b38",
+  "accent": "#f3ca76",
+  "mark": "PR",
+  "public": "public",
+  "image": "social-card.png",
+  "pages": [
+    "index.html"
+  ]
+}
