@@ -1,0 +1,29 @@
+name: Current cup refresh
+on:
+  schedule:
+    - cron: '37 6 * * *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: current-cup-refresh
+  cancel-in-progress: false
+jobs:
+  refresh:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node scripts/current-refresh.mjs
+      - run: npm run build && npm test && node scripts/portal.mjs && node tests/portal-links.mjs
+      - name: Publish validated data
+        run: |
+          git add public
+          git diff --cached --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Refresh current cup data'
+          git push
