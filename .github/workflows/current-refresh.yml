@@ -27,3 +27,5 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git commit -m 'Refresh current cup data'
           git push
+      - name: Report rejected source
+        run: node -e "if(require('./public/data/current-refresh.json').state==='error')process.exit(1)"
