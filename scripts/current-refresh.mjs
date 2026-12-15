@@ -44,6 +44,43 @@ export function seasonFor(date){
  const y=Number(parts.find(p=>p.type==='year').value),m=Number(parts.find(p=>p.type==='month').value);
  const year=y-(m<7?1:0);return {year,season:year+'-'+String(year+1).slice(2)};
 }
+export async function fetchCurrent(previous,status,target,request,warn=()=>{}) {
+ const base='https://api.openligadb.de/';
+ const season=String(target.year);
+ const sourceFor=code=>base+'getmatchdata/'+code+'/'+season;
+ const codeValid=code=>typeof code==='string'&&/^[a-zA-Z0-9_-]{1,80}$/.test(code);
+ const oldCode=previous.source?.match(/^https:\/\/api\.openligadb\.de\/getmatchdata\/([a-zA-Z0-9_-]+)\/\d{4}$/)?.[1];
+ let code=oldCode||'dfb';
+ const download=async candidate=>{
+  const source=sourceFor(candidate), rows=await request(source);
+  if(!Array.isArray(rows)||rows.some(r=>typeof r.matchDateTime!=='string'||seasonFor(new Date(r.matchDateTime.slice(0,10)+'T12:00:00Z')).year!==target.year))throw Error('Source season mismatch '+source);
+  return {...reconcile(previous,rows),source};
+ };
+ let revisions=null;
+ try{
+  const groups=await request(base+'getavailablegroups/'+code+'/'+season);
+  if(!Array.isArray(groups)||!groups.length)throw Error('No source groups');
+  const next={};
+  for(const g of groups){
+   if(!Number.isSafeInteger(g.groupOrderID)||Object.hasOwn(next,g.groupOrderID))throw Error('Invalid group');
+   const revision=await request(base+'getlastchangedate/'+code+'/'+season+'/'+g.groupOrderID);
+   if(typeof revision!=='string'||!Number.isFinite(Date.parse(revision)))throw Error('Invalid revision');
+   next[g.groupOrderID]=revision;
+  }
+  revisions=Object.fromEntries(Object.entries(next).sort(([a],[b])=>Number(a)-Number(b)));
+ }catch(error){warn('Revision check unavailable: '+error.message);}
+ if(revisions&&status.season===target.season&&status.state==='ok'&&previous.matches.length&&status.source===sourceFor(code)&&JSON.stringify(status.revisions)===JSON.stringify(revisions))return {next:previous,revisions};
+ try{return {next:await download(code),revisions};}
+ catch(error){
+  if(error.status!==404)throw error;
+  warn('Match endpoint unavailable: '+error.message);
+  const leagues=await request(base+'getavailableleagues');
+  if(!Array.isArray(leagues))throw Error('Invalid league list');
+  const codes=[...new Set(leagues.filter(l=>String(l.leagueSeason)===season&&codeValid(l.leagueShortcut)&&/^dfb[ -]?pokal(?:\s+\d{4}(?:\s*[/–-]\s*\d{2,4})?)?$/i.test(String(l.leagueName??'').trim())).map(l=>l.leagueShortcut))];
+  if(codes.length!==1||codes[0]===code)throw Error('No unique alternate DFB-Pokal source for '+season+'; '+error.message);
+  return {next:await download(codes[0]),revisions:null};
+ }
+}
 if(process.argv[1]===fileURLToPath(import.meta.url)){
  const base='public/archiv-erweiterung', statusFile='public/data/current-refresh.json',now=new Date(),target=seasonFor(now);
  let status;try{status=JSON.parse(readFileSync(statusFile,'utf8'))}catch{status={}}
@@ -51,20 +88,21 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
  try{
   const previous=existsSync(file)?JSON.parse(readFileSync(file,'utf8')):{season:target.season,source,license:'ODbL-1.0',matches:[]};
   const headers={'User-Agent':'PokalRadar/1.0 (+https://github.com/PuntaCanada/PokalRadar/issues)'};
-  const request=async url=>{const response=await fetch(url,{headers,signal:AbortSignal.timeout(25000)});if(!response.ok)throw Error('Source HTTP '+response.status);return response.json();};
-  const groups=await request('https://api.openligadb.de/getavailablegroups/dfb/'+target.year);
-  if(!Array.isArray(groups)||!groups.length)throw Error('No source groups');
-  const revisions={};
-  for(const g of groups){if(!Number.isSafeInteger(g.groupOrderID))throw Error('Invalid group');const revision=await request('https://api.openligadb.de/getlastchangedate/dfb/'+target.year+'/'+g.groupOrderID);if(typeof revision!=='string'||!Number.isFinite(Date.parse(revision)))throw Error('Invalid revision');revisions[g.groupOrderID]=revision;}
-  const unchanged=status.season===target.season&&status.state==='ok'&&previous.matches.length&&JSON.stringify(status.revisions)===JSON.stringify(revisions);
-  const next=unchanged?previous:reconcile(previous,await request(source));
+  const request=async url=>{
+   try{
+    const response=await fetch(url,{headers,signal:AbortSignal.timeout(25000)});
+    if(!response.ok){const error=Error('Source HTTP '+response.status+' '+url);error.status=response.status;throw error;}
+    return await response.json();
+   }catch(error){if(error.status)throw error;throw Error('Source request failed '+url+': '+error.message);}
+  };
+  const {next,revisions}=await fetchCurrent(previous,status,target,request,message=>console.warn(message));
   const changed=JSON.stringify(previous.matches)!==JSON.stringify(next.matches);
   const localToday=new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Berlin'}).format(now);
   const overdue=next.matches.filter(m=>m.status==='scheduled'&&m.date<localToday).length;
   const template=existsSync(dir+'/index.html')?readFileSync(dir+'/index.html','utf8'):readFileSync(base+'/'+readdirSync(base).filter(s=>/^\d{4}-\d{2}$/.test(s)).sort().at(-1)+'/index.html','utf8').replace(/Pokal \d{4}-\d{2}/g,'Pokal '+target.season).replace(/archiv-erweiterung\/\d{4}-\d{2}\//g,'archiv-erweiterung/'+target.season+'/').replace(/getmatchdata\/dfb\/\d{4}/g,'getmatchdata/dfb/'+target.year);
   mkdirSync(dir,{recursive:true});
   writeFileSync(file,JSON.stringify(next,null,2)+'\n');
-  writeFileSync(dir+'/index.html',renderSeason(next,template));
+  writeFileSync(dir+'/index.html',renderSeason(next,template.replace(/https:\/\/api\.openligadb\.de\/getmatchdata\/[a-zA-Z0-9_-]+\/\d{4}/g,next.source)));
   if(!previous.matches.length){
    const index=base+'/index.html',html=readFileSync(index,'utf8');
    if(!html.includes('/'+target.season+'/'))writeFileSync(index,html.replace('</ul>','<li><a href="/archiv-erweiterung/'+target.season+'/">'+target.season+'</a> – laufende Saison</li></ul>'));
@@ -72,6 +110,6 @@ if(process.argv[1]===fileURLToPath(import.meta.url)){
   writeFileSync(statusFile,JSON.stringify({season:next.season,lastAttempt:now.toISOString(),lastSuccessfulCheck:now.toISOString(),lastDataChange:changed?now.toISOString():status.lastDataChange??null,overdue,source:next.source,revisions,state:'ok'},null,2)+'\n');
  }catch(error){
   console.error('Refresh rejected:',error.message);
-  writeFileSync(statusFile,JSON.stringify({...status,lastAttempt:now.toISOString(),state:'error',attemptedSeason:target.season},null,2)+'\n');
+  writeFileSync(statusFile,JSON.stringify({...status,lastAttempt:now.toISOString(),state:'error',attemptedSeason:target.season,error:String(error.message).slice(0,500)},null,2)+'\n');
  }
 }
