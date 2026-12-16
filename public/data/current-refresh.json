@@ -1,5 +1,10 @@
 {
-  "lastAttempt": "2026-12-15T02:34:17.194Z",
-  "state": "error",
-  "attemptedSeason": "2026-27"
+  "season": "2026-27",
+  "lastAttempt": "2026-12-16T02:36:04.997Z",
+  "lastSuccessfulCheck": "2026-12-16T02:36:04.997Z",
+  "lastDataChange": "2026-12-16T02:36:04.997Z",
+  "overdue": 0,
+  "source": "https://api.openligadb.de/getmatchdata/dfb/2026",
+  "revisions": null,
+  "state": "ok"
 }
